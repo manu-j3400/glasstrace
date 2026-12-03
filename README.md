@@ -101,6 +101,30 @@ needed. Same data as above, just clickable.
 Generate one by running the Quick start snippet, opening report.html, and
 screenshotting it into figures/html_report.png. -->
 
+### Send it to Sentry
+
+If you already use [Sentry](https://sentry.io) for tracing, `send_to_sentry` records
+a profile as a trace there, so model breakdowns sit next to the rest of your app's
+performance data:
+
+```python
+import sentry_sdk
+from glasstrace.sentry import send_to_sentry  # pip install 'glasstrace[sentry]'
+
+sentry_sdk.init(dsn="...", traces_sample_rate=1.0)
+
+with glasstrace.profile(model, warmup=warmup) as p:
+    model.generate(**inputs, max_new_tokens=50)
+
+send_to_sentry(p, tags={"gpu": "A100"})
+```
+
+You get one root span, a span per phase (prefill, decode), and under each phase the
+slowest modules with their summed time and call count. It's a breakdown rather than
+a timeline: every span starts at the same moment and its length is the real total,
+so the waterfall reads like a bar chart. Works with sentry-sdk 2.x and 3.x. Full
+example: [`examples/sentry_breakdown.py`](examples/sentry_breakdown.py).
+
 ## Reading the report
 
 The header tells you the scope of the run:
