@@ -149,6 +149,36 @@ large relative to everything else. That's normal, not a bug — it just shrinks 
 models get deeper. The [benchmark](#benchmark) below shows this across four
 models.
 
+## Tracing a RAG request
+
+When a retrieval-augmented request is slow, the vector database often gets the
+blame even when most of the time went into embedding the query.
+`glasstrace.rag` times each stage of one request and adds the per-layer
+breakdown for stages that run a model:
+
+```python
+from glasstrace.rag import trace_request, vector_search_stage
+
+with trace_request() as t:
+    with t.stage("embed", model=encoder):
+        query_vector = embed(question)
+    with t.stage("vector_search"):
+        docs = list(collection.aggregate([
+            vector_search_stage("vector_index", "embedding", query_vector, limit=4),
+        ]))
+    with t.stage("generate", model=llm):
+        answer = llm.generate(**prompt_inputs, max_new_tokens=64)
+
+print(t.report())
+```
+
+The report lists each stage's time and share of the request, names the slowest
+stage, and shows the slowest layers inside each model stage. Time outside the
+hooked layers (attention math, tokenization, pooling) is shown as untraced time
+for that stage. `vector_search_stage` builds a MongoDB Atlas `$vectorSearch`
+stage from a tensor or list. A full example against Atlas Vector Search is in
+[`examples/mongodb_rag_trace.py`](examples/mongodb_rag_trace.py).
+
 ## Benchmark
 
 4 models on a T4 GPU — fp16, 20 decode tokens, same prompt:
