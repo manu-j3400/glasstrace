@@ -68,10 +68,11 @@ def main() -> None:
                     }
                 ]
                 prompt = gen_tok.apply_chat_template(
-                    messages, add_generation_prompt=True, return_tensors="pt"
+                    messages, add_generation_prompt=True, return_tensors="pt", return_dict=True
                 ).to(device)
-                answer_ids = llm.generate(prompt, max_new_tokens=64, do_sample=False)
-        return gen_tok.decode(answer_ids[0, prompt.shape[1] :], skip_special_tokens=True)
+                answer_ids = llm.generate(**prompt, max_new_tokens=64, do_sample=False)
+        prompt_len = prompt["input_ids"].shape[1]
+        return gen_tok.decode(answer_ids[0, prompt_len:], skip_special_tokens=True)
 
     # Warm up once (CUDA init, first connection, index cache), then trace a fresh request.
     with trace_request() as warm:
