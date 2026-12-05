@@ -33,6 +33,9 @@ glasstrace = "glasstrace.cli:main"
 sentry = [
     "sentry-sdk>=2.0",
 ]
+metaflow = [
+    "metaflow>=2.12",
+]
 dev = [
     "pytest>=8.0",
     "ruff>=0.5",

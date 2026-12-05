@@ -125,6 +125,29 @@ a timeline: every span starts at the same moment and its length is the real tota
 so the waterfall reads like a bar chart. Works with sentry-sdk 2.x and 3.x. Full
 example: [`examples/sentry_breakdown.py`](examples/sentry_breakdown.py).
 
+### Show it in a Metaflow card
+
+In a [Metaflow](https://metaflow.org) step decorated with `@card`, wrap the inference
+in `profile_to_card` and the step's card gets the phase totals, a bar chart of the
+slowest modules per phase, and a table for each phase:
+
+```python
+from metaflow import FlowSpec, card, step
+from glasstrace.metaflow_card import profile_to_card  # pip install 'glasstrace[metaflow]'
+
+class InferenceFlow(FlowSpec):
+    @card
+    @step
+    def generate(self):
+        ...
+        with profile_to_card(model, warmup=warmup):
+            model.generate(**inputs, max_new_tokens=64)
+        self.next(self.end)
+```
+
+Already have a profile? `add_to_card(p)` does the same for a `ProfileResult`. Full
+example: [`examples/metaflow_card_flow.py`](examples/metaflow_card_flow.py).
+
 ## Reading the report
 
 The header tells you the scope of the run:
