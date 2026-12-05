@@ -30,9 +30,13 @@ dependencies = [
 glasstrace = "glasstrace.cli:main"
 
 [project.optional-dependencies]
+sentry = [
+    "sentry-sdk>=2.0",
+]
 dev = [
     "pytest>=8.0",
     "ruff>=0.5",
+    "sentry-sdk>=2.0",
 ]
 
 [project.urls]
