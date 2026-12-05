@@ -148,6 +148,28 @@ class InferenceFlow(FlowSpec):
 Already have a profile? `add_to_card(p)` does the same for a `ProfileResult`. Full
 example: [`examples/metaflow_card_flow.py`](examples/metaflow_card_flow.py).
 
+### Profile Lightning inference
+
+`GlasstraceCallback` adds per-layer timing to PyTorch Lightning `predict`, `validate` or
+`test` runs. Lightning's own profilers time trainer hooks; this shows which layers of the
+model are slow:
+
+```python
+from glasstrace.lightning import GlasstraceCallback  # pip install 'glasstrace[lightning]'
+
+cb = GlasstraceCallback(stages=("predict",), skip_batches=1)
+trainer = Trainer(callbacks=[cb])
+trainer.predict(model, dataloaders=loader)
+print(cb.report("predict"))
+```
+
+The first `skip_batches` batches run but aren't recorded, so one-time costs don't swamp
+the table. By default you get one table of the slowest layers (Linear, LayerNorm,
+Conv1d/2d/3d, Embedding) plus time by layer type; pass `split_phases=True` for the
+prefill/decode split when the model generates text. Hooks come off when the stage ends.
+On a ResNet-18 (CPU, batch 8, 64x64 inputs) it shows the four `layer4` convolutions
+taking over a third of the timed time.
+
 ## Reading the report
 
 The header tells you the scope of the run:
