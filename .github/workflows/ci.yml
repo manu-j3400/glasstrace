@@ -75,3 +75,46 @@ jobs:
       - name: Publish to PyPI
         if: steps.check.outputs.new == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  edge-bench:
+    # Runs glasstrace edge on x86 and on GitHub's free Arm64 runners, so ARM
+    # numbers (the Raspberry Pi / Jetson class of CPU) exist without owning a board.
+    # Threads are pinned to 4 to resemble a Pi 5. Results land in the job summary
+    # and as a downloadable artifact.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    env:
+      OMP_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[edge]"
+
+      - name: Run edge benchmark
+        run: |
+          python -m glasstrace.cli edge --module examples/edge_thermal_demo.py --onnx \
+            --runs 50 --json edge-${{ matrix.runner }}.json --html edge-${{ matrix.runner }}.html \
+            | tee edge.txt
+          {
+            echo "### glasstrace edge on \`${{ matrix.runner }}\` ($(uname -m), 4 threads)"
+            echo '```'
+            sed -n '1,25p' edge.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edge-bench-${{ matrix.runner }}
+          path: edge-${{ matrix.runner }}.*
