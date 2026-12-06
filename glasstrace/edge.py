@@ -175,12 +175,18 @@ class VariantResult:
     slowest_layers: list[dict]
     budget_checks: dict[str, bool] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    reference_metric: float | None = None  # float32 clean metric, for converted variants
 
     @property
     def worst_drop(self) -> float:
-        if not self.perturbed_metric:
-            return 0.0
-        return max(self.clean_metric - v for v in self.perturbed_metric.values())
+        """Largest metric drop vs. the float32 clean baseline.
+
+        Measured against the original model, not this variant's own clean
+        score, so a conversion (quantization, export) that breaks accuracy on
+        clean data counts as a drop instead of hiding it."""
+        ref = self.clean_metric if self.reference_metric is None else self.reference_metric
+        scores = [self.clean_metric, *self.perturbed_metric.values()]
+        return max(0.0, ref - min(scores))
 
     @property
     def passed(self) -> bool:
@@ -205,7 +211,9 @@ class EdgeReport:
                 "p95 ms": f"{v.latency_p95_ms:.2f}",
                 "Size MB": f"{v.model_size_mb:.2f}",
                 "Peak GPU MB": "-" if v.peak_gpu_mb is None else f"{v.peak_gpu_mb:.1f}",
-                "Clean": f"{v.clean_metric:.3f}",
+                "Clean": f"{v.clean_metric:.3f}"
+                + ("" if v.reference_metric is None
+                   else f" ({v.clean_metric - v.reference_metric:+.3f})"),
                 "Worst drop": f"{v.worst_drop:.3f}",
                 "Budget": _verdict(v),
             })
@@ -478,6 +486,8 @@ def evaluate_edge(
         variants.extend(_onnx_variants(model, inputs, labels, metric, perturbations, budget,
                                        runs, warmup, top_n, calibration))
 
+    _apply_reference(variants, budget)
+
     return EdgeReport(variants=variants, budget=budget, device=device,
                       batch_shape=tuple(inputs.shape))
 
@@ -507,4 +517,21 @@ def _onnx_variants(model, inputs, labels, metric, perturbations, budget,
     except Exception as exc:
         out[-1].notes.append(f"int8 static quantization skipped: {type(exc).__name__}: {exc}")
     return out
+
+
+def _apply_reference(variants: list[VariantResult], budget: EdgeBudget) -> None:
+    """Score converted variants against the float32 baseline and flag regressions."""
+    if not variants:
+        return
+    ref = variants[0].clean_metric
+    for v in variants[1:]:
+        v.reference_metric = ref
+        delta = v.clean_metric - ref
+        if delta < -0.02:
+            v.notes.append(
+                f"conversion changed clean accuracy by {delta:+.3f} vs float32 "
+                f"({ref:.3f} -> {v.clean_metric:.3f}); check the quantization backend"
+            )
+        if budget.max_accuracy_drop is not None:
+            v.budget_checks["robustness"] = v.worst_drop <= budget.max_accuracy_drop
 

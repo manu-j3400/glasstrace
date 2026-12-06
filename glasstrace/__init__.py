@@ -4,7 +4,7 @@ from glasstrace.edge import EdgeBudget, EdgeReport, evaluate_edge
 from glasstrace.html_report import save_html as save_html_report
 from glasstrace.profiler import ProfileResult, profile
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 __all__ = [
     "__version__",

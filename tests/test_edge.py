@@ -185,3 +185,15 @@ def test_onnx_model_matches_torch_outputs():
     onnx_model = OnnxModel(export_onnx(model, x))
     with torch.no_grad():
         assert torch.allclose(onnx_model(x), model(x), atol=1e-4)
+
+
+def test_conversion_regression_counts_as_drop():
+    from glasstrace.edge import VariantResult, _apply_reference
+
+    f32 = VariantResult("float32", 1, 1, 1, None, 1.0, {"noise": 1.0}, [])
+    broken = VariantResult("int8", 1, 1, 1, None, 0.56, {"noise": 0.56}, [])
+    _apply_reference([f32, broken], EdgeBudget(max_accuracy_drop=0.1))
+    assert abs(broken.worst_drop - 0.44) < 1e-9
+    assert broken.budget_checks["robustness"] is False
+    assert any("conversion changed clean accuracy" in n for n in broken.notes)
+    assert f32.worst_drop == 0.0
