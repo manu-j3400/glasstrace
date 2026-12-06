@@ -282,3 +282,35 @@ the one-time GPU initialization cost before measurement starts.
 ## License
 
 MIT
+
+## Edge evaluation (`glasstrace edge`)
+
+Will your model still work on a small, low-power board? `evaluate_edge` answers that in one report:
+
+- **Speed**: p50/p95 latency per batch and the slowest layers
+- **Memory**: model size, plus peak GPU memory on CUDA
+- **Robustness**: accuracy under sensor noise, blur, thermal drift, dead pixels and an FGSM adversarial attack
+- **Budget**: pass/fail against your latency, memory and accuracy-drop limits
+
+Each check runs on the float model and an int8 dynamically quantized copy.
+
+```python
+from glasstrace.edge import EdgeBudget, evaluate_edge
+
+report = evaluate_edge(
+    model, frames, labels,
+    budget=EdgeBudget(max_latency_ms=20, max_memory_mb=5, max_accuracy_drop=0.15),
+)
+print(report.text())
+report.save_html("edge_report.html")
+```
+
+From the CLI, point it at a file that defines `load_model()` and `load_data()`:
+
+```bash
+glasstrace edge --module examples/edge_thermal_demo.py \
+    --max-latency-ms 20 --max-memory-mb 5 --max-accuracy-drop 0.15 --html edge.html
+```
+
+The command exits with code 1 when a budget fails, so it can gate CI. Run it on the target board (Jetson, Raspberry Pi) for real latency numbers. Dynamic int8 quantization covers Linear layers only; for full int8 conv graphs, benchmark in the board's own runtime (TensorRT, TFLite, ONNX Runtime).
+
