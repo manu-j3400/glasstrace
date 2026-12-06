@@ -67,6 +67,8 @@ def main() -> None:
                              help="Budget: worst accuracy drop under perturbation (0-1).")
     edge_parser.add_argument("--no-quantize", action="store_true",
                              help="Skip the int8 dynamic-quantization variant.")
+    edge_parser.add_argument("--onnx", action="store_true",
+                             help="Also evaluate in ONNX Runtime (fp32 + int8 static).")
     edge_parser.add_argument("--runs", type=int, default=30,
                              help="Timed forward passes (default: 30).")
     edge_parser.add_argument("--device", default=None, help="cuda, cpu or mps.")
@@ -115,6 +117,7 @@ def _run_edge(args: argparse.Namespace) -> int:
     report = evaluate_edge(
         model, inputs, labels, budget=budget,
         quantize=not args.no_quantize, runs=args.runs, device=args.device,
+        onnx=args.onnx,
     )
     print(report.text())
     if args.html:

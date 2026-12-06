@@ -358,7 +358,7 @@ def _measure_variant(
 
     p50, p95 = _latency(model, inputs, runs, warmup, device)
     peak_gpu = torch.cuda.max_memory_allocated() / 1e6 if device == "cuda" else None
-    size = model_size_mb(model)
+    size = getattr(model, "onnx_size_mb", None) or model_size_mb(model)
 
     with torch.no_grad():
         clean = metric(model(inputs), labels)
@@ -373,7 +373,14 @@ def _measure_variant(
         except Exception as exc:  # keep going; one bad perturbation shouldn't sink the report
             notes.append(f"{pname} skipped: {type(exc).__name__}: {exc}")
 
-    layers = _slowest_layers(model, inputs, top_n)
+    if hasattr(model, "slowest_nodes"):
+        try:
+            layers = model.slowest_nodes(inputs, top_n)
+        except Exception as exc:
+            layers = []
+            notes.append(f"ONNX Runtime profiling skipped: {type(exc).__name__}: {exc}")
+    else:
+        layers = _slowest_layers(model, inputs, top_n)
 
     result = VariantResult(
         name=name,
@@ -413,6 +420,8 @@ def evaluate_edge(
     warmup: int = 5,
     device: str | None = None,
     top_n: int = 8,
+    onnx: bool = False,
+    calibration: torch.Tensor | None = None,
 ) -> EdgeReport:
     """Evaluate a model for edge deployment. See the module docstring.
 
@@ -426,6 +435,11 @@ def evaluate_edge(
         quantize: also evaluate an int8 dynamically-quantized copy (CPU only).
         runs / warmup: timed and untimed forward passes for latency.
         device: "cuda", "cpu" or "mps"; defaults to the model's device.
+        onnx: also export to ONNX and evaluate it in ONNX Runtime (fp32, plus
+            full int8 static quantization that covers Conv layers). Needs
+            `pip install "glasstrace[edge]"`.
+        calibration: representative inputs for int8 static quantization;
+            defaults to the first 64 of `inputs`.
     """
     budget = budget or EdgeBudget()
     perturbations = default_perturbations() if perturbations is None else perturbations
@@ -460,5 +474,37 @@ def evaluate_edge(
         except Exception as exc:
             variants[0].notes.append(f"int8 quantization skipped: {type(exc).__name__}: {exc}")
 
+    if onnx:
+        variants.extend(_onnx_variants(model, inputs, labels, metric, perturbations, budget,
+                                       runs, warmup, top_n, calibration))
+
     return EdgeReport(variants=variants, budget=budget, device=device,
                       batch_shape=tuple(inputs.shape))
+
+
+def _onnx_variants(model, inputs, labels, metric, perturbations, budget,
+                   runs, warmup, top_n, calibration) -> list[VariantResult]:
+    """Export to ONNX and measure fp32 and int8-static variants in ONNX Runtime."""
+    from glasstrace.edge_onnx import OnnxModel, export_onnx, quantize_static_int8
+
+    cpu_model = copy.deepcopy(model).cpu().eval()
+    x, y = inputs.cpu(), labels.cpu()
+    out: list[VariantResult] = []
+    try:
+        fp32_bytes = export_onnx(cpu_model, x)
+    except Exception as exc:
+        note_holder = VariantResult("onnx-fp32", 0, 0, 0, None, 0, {}, [])
+        note_holder.notes.append(f"ONNX export failed: {type(exc).__name__}: {exc}")
+        return [note_holder]
+
+    out.append(_measure_variant("onnx-fp32", OnnxModel(fp32_bytes), cpu_model, x, y, metric,
+                                perturbations, budget, runs, warmup, "cpu", top_n))
+    try:
+        calib = calibration if calibration is not None else x[:64]
+        int8_bytes = quantize_static_int8(fp32_bytes, calib)
+        out.append(_measure_variant("onnx-int8-static", OnnxModel(int8_bytes), cpu_model, x, y,
+                                    metric, perturbations, budget, runs, warmup, "cpu", top_n))
+    except Exception as exc:
+        out[-1].notes.append(f"int8 static quantization skipped: {type(exc).__name__}: {exc}")
+    return out
+

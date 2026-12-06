@@ -34,9 +34,10 @@ jobs:
         run: pytest tests/ -v
 
   publish:
-    # Runs only for version tags like v1.1.0, after tests pass.
+    # Publishes to PyPI when main (or a v* tag) carries a version not yet on PyPI.
+    # Bumping the version in pyproject.toml is the whole release process.
     # Uses PyPI trusted publishing (no API token stored anywhere).
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: test
     runs-on: ubuntu-latest
     permissions:
@@ -50,18 +51,27 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Check tag matches pyproject version
+      - name: Decide whether to publish
+        id: check
         run: |
           VERSION=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-          if [ "v$VERSION" != "${GITHUB_REF_NAME}" ]; then
+          if [[ "${GITHUB_REF}" == refs/tags/v* && "v$VERSION" != "${GITHUB_REF_NAME}" ]]; then
             echo "Tag ${GITHUB_REF_NAME} does not match pyproject version $VERSION"
             exit 1
           fi
+          if curl -sf "https://pypi.org/pypi/glasstrace/$VERSION/json" > /dev/null; then
+            echo "glasstrace $VERSION is already on PyPI; nothing to publish."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build
+        if: steps.check.outputs.new == 'true'
         run: |
           python -m pip install --upgrade pip build
           python -m build
 
       - name: Publish to PyPI
+        if: steps.check.outputs.new == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1

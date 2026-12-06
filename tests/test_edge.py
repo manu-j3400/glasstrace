@@ -153,3 +153,35 @@ def test_cli_edge_runs_demo_and_gates_on_budget(tmp_path):
         capture_output=True, text=True, cwd=ROOT,
     )
     assert fail.returncode == 1
+
+
+def test_onnx_variants_measured():
+    import pytest
+
+    pytest.importorskip("onnxruntime")
+    model = TinyCNN()
+    x, y = _data(32)
+    report = evaluate_edge(model, x, y, runs=3, warmup=1, quantize=False, onnx=True,
+                           budget=EdgeBudget(max_memory_mb=1e6))
+    names = [v.name for v in report.variants]
+    assert names == ["float32", "onnx-fp32", "onnx-int8-static"]
+    f32, ofp32, oint8 = report.variants
+    # ONNX fp32 should agree with PyTorch on clean data
+    assert abs(ofp32.clean_metric - f32.clean_metric) < 1e-6
+    assert len(ofp32.perturbed_metric) == 6
+    assert ofp32.slowest_layers, "expected ORT profiler rows"
+    assert oint8.model_size_mb > 0  # tiny models can grow from QDQ overhead
+    assert all(v.budget_checks == {"memory": True} for v in report.variants)
+
+
+def test_onnx_model_matches_torch_outputs():
+    import pytest
+
+    pytest.importorskip("onnxruntime")
+    from glasstrace.edge_onnx import OnnxModel, export_onnx
+
+    model = TinyCNN().eval()
+    x, _ = _data(4)
+    onnx_model = OnnxModel(export_onnx(model, x))
+    with torch.no_grad():
+        assert torch.allclose(onnx_model(x), model(x), atol=1e-4)

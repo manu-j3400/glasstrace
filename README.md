@@ -312,5 +312,7 @@ glasstrace edge --module examples/edge_thermal_demo.py \
     --max-latency-ms 20 --max-memory-mb 5 --max-accuracy-drop 0.15 --html edge.html
 ```
 
+Add `--onnx` (needs `pip install "glasstrace[edge]"`) to also export the model and evaluate it in ONNX Runtime, as most small boards run it: an fp32 variant and a full int8 static-quantized variant (calibrated on your inputs, covers Conv layers), with per-operator timing from the ORT profiler.
+
 The command exits with code 1 when a budget fails, so it can gate CI. Run it on the target board (Jetson, Raspberry Pi) for real latency numbers. Dynamic int8 quantization covers Linear layers only; for full int8 conv graphs, benchmark in the board's own runtime (TensorRT, TFLite, ONNX Runtime).
 
