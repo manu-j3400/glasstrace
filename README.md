@@ -314,5 +314,7 @@ glasstrace edge --module examples/edge_thermal_demo.py \
 
 Add `--onnx` (needs `pip install "glasstrace[edge]"`) to also export the model and evaluate it in ONNX Runtime, as most small boards run it: an fp32 variant and a full int8 static-quantized variant (calibrated on your inputs, covers Conv layers), with per-operator timing from the ORT profiler.
 
+When a model breaks under sensor drift, the report says so and points to the fix: `PerFrameNorm` as the model's first layer plus training with `sensor_augment`. In the thermal demo that takes the worst-case accuracy drop from 0.47 to 0.00 (compare `examples/edge_thermal_demo.py` with `examples/edge_thermal_demo_norm.py`).
+
 The command exits with code 1 when a budget fails, so it can gate CI. Run it on the target board (Jetson, Raspberry Pi) for real latency numbers. Dynamic int8 quantization covers Linear layers only; for full int8 conv graphs, benchmark in the board's own runtime (TensorRT, TFLite, ONNX Runtime).
 

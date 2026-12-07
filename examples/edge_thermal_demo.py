@@ -20,6 +20,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from glasstrace.edge import PerFrameNorm, sensor_augment
+
 SIZE = 32
 
 
@@ -39,8 +41,10 @@ def make_frames(n: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 class ThermalNet(nn.Module):
-    def __init__(self):
+    def __init__(self, normalize: bool = False):
         super().__init__()
+        # PerFrameNorm makes the model immune to sensor gain/offset drift.
+        self.norm = PerFrameNorm() if normalize else nn.Identity()
         self.conv1 = nn.Conv2d(1, 8, 3, padding=1)
         self.bn1 = nn.BatchNorm2d(8)
         self.conv2 = nn.Conv2d(8, 16, 3, padding=1)
@@ -49,18 +53,20 @@ class ThermalNet(nn.Module):
         self.fc2 = nn.Linear(64, 2)
 
     def forward(self, x):
+        x = self.norm(x)
         x = F.max_pool2d(F.relu(self.bn1(self.conv1(x))), 2)
         x = F.max_pool2d(F.relu(self.bn2(self.conv2(x))), 2)
         return self.fc2(F.relu(self.fc1(x.flatten(1))))
 
 
-def train(model: nn.Module, steps: int = 150) -> nn.Module:
+def train(model: nn.Module, steps: int = 150, augmented: bool = False) -> nn.Module:
     x, y = make_frames(512, seed=1)
     opt = torch.optim.Adam(model.parameters(), lr=3e-3)
     model.train()
     for step in range(steps):
         idx = torch.randint(0, len(x), (64,))
-        loss = F.cross_entropy(model(x[idx]), y[idx])
+        xb = sensor_augment(x[idx]) if augmented else x[idx]
+        loss = F.cross_entropy(model(xb), y[idx])
         opt.zero_grad()
         loss.backward()
         opt.step()

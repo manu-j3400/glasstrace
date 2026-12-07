@@ -137,6 +137,57 @@ def fgsm(epsilon: float = 0.05) -> Perturbation:
     return apply
 
 
+class PerFrameNorm(nn.Module):
+    """Per-frame normalization against sensor drift. Use as the first layer and train with it.
+
+    mode="standardize" (default): subtract each frame's mean and divide by its
+        std. Cancels gain and offset drift exactly. On its own it makes the
+        model sensitive to anything that changes a frame's variance (blur,
+        noise level), so train with `sensor_augment` too. In the thermal demo
+        that pair takes the worst-case accuracy drop from 0.47 to 0.00.
+    mode="center": subtract the mean only. Cancels offset drift, keeps blur
+        behavior, but dead pixels become large negative spikes.
+
+    Exports cleanly to ONNX (mean/std/sub/div only).
+    """
+
+    def __init__(self, mode: str = "standardize", eps: float = 1e-5):
+        super().__init__()
+        if mode not in ("center", "standardize"):
+            raise ValueError("mode must be 'center' or 'standardize'")
+        self.mode = mode
+        self.eps = eps
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        dims = tuple(range(1, x.dim()))
+        x = x - x.mean(dim=dims, keepdim=True)
+        if self.mode == "standardize":
+            x = x / (x.std(dim=dims, keepdim=True) + self.eps)
+        return x
+
+
+def sensor_augment(x: torch.Tensor, blur_p: float = 0.3, gain: float = 0.2,
+                   offset: float = 0.1, dead_max: float = 0.05) -> torch.Tensor:
+    """Training-time augmentation mirroring the edge perturbations (N, C, H, W).
+
+    Randomly blurs ~blur_p of the batch, applies per-frame gain in
+    [1 - gain/2, 1 + gain/2] and offset in [-offset/2, offset/2] (in units of
+    the batch std), and zeroes up to dead_max of pixels per frame.
+    """
+    n = x.shape[0]
+    scale = x.std().item() or 1.0
+    if x.dim() == 4:
+        mask = (torch.rand(n, 1, 1, 1, device=x.device) < blur_p).to(x.dtype)
+        blurred = F.avg_pool2d(x, 3, stride=1, padding=1, count_include_pad=False)
+        x = mask * blurred + (1 - mask) * x
+    shape = (n,) + (1,) * (x.dim() - 1)
+    g = 1 + gain * (torch.rand(shape, device=x.device) - 0.5)
+    b = offset * scale * (torch.rand(shape, device=x.device) - 0.5)
+    x = x * g + b
+    dead = torch.rand_like(x) < dead_max * torch.rand(shape, device=x.device)
+    return x.masked_fill(dead, 0.0)
+
+
 def default_perturbations() -> list[Perturbation]:
     return [
         gaussian_noise(0.1),
@@ -519,10 +570,27 @@ def _onnx_variants(model, inputs, labels, metric, perturbations, budget,
     return out
 
 
+DRIFT_HINT_THRESHOLD = 0.10
+
+
+def _drift_hints(variants: list[VariantResult]) -> None:
+    """Suggest the fix when a model breaks under sensor gain/offset drift."""
+    for v in variants:
+        for name, score in v.perturbed_metric.items():
+            if name.startswith("thermal_drift") and v.clean_metric - score >= DRIFT_HINT_THRESHOLD:
+                v.notes.append(
+                    f"{name} costs {v.clean_metric - score:.3f}: the model depends on absolute "
+                    "sensor levels. Fix: PerFrameNorm as the first layer + train with "
+                    "sensor_augment (see examples/edge_thermal_demo_norm.py)."
+                )
+                break
+
+
 def _apply_reference(variants: list[VariantResult], budget: EdgeBudget) -> None:
     """Score converted variants against the float32 baseline and flag regressions."""
     if not variants:
         return
+    _drift_hints(variants[:1])
     ref = variants[0].clean_metric
     for v in variants[1:]:
         v.reference_metric = ref

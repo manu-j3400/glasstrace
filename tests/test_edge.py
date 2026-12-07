@@ -197,3 +197,31 @@ def test_conversion_regression_counts_as_drop():
     assert broken.budget_checks["robustness"] is False
     assert any("conversion changed clean accuracy" in n for n in broken.notes)
     assert f32.worst_drop == 0.0
+
+
+def test_per_frame_norm_cancels_gain_and_offset():
+    from glasstrace.edge import PerFrameNorm
+
+    x = torch.randn(4, 1, 8, 8)
+    center = PerFrameNorm("center")
+    assert torch.allclose(center(x), center(x + 3.0), atol=1e-4)  # offset cancelled
+    std = PerFrameNorm()
+    assert torch.allclose(std(x), std(1.7 * x + 3.0), atol=1e-4)  # gain + offset cancelled
+
+
+def test_drift_hint_added_when_drift_hurts():
+    from glasstrace.edge import VariantResult, _apply_reference
+
+    v = VariantResult("float32", 1, 1, 1, None, 1.0, {"thermal_drift(+0.2, x1.1)": 0.5}, [])
+    _apply_reference([v], EdgeBudget())
+    assert any("PerFrameNorm" in n for n in v.notes)
+
+
+def test_sensor_augment_shape_and_change():
+    from glasstrace.edge import sensor_augment
+
+    torch.manual_seed(0)
+    x = torch.randn(16, 1, 8, 8)
+    out = sensor_augment(x)
+    assert out.shape == x.shape and not torch.allclose(out, x)
+    assert sensor_augment(torch.randn(4, 10)).shape == (4, 10)  # non-image input works
